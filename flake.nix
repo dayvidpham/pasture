@@ -28,7 +28,7 @@
           # Module-proxy mode: Nix fetches go.mod deps into a fixed-output
           # derivation (no committed vendor/ dir — modernc.org/libc alone would
           # bloat the repo). Update this hash whenever go.mod/go.sum changes.
-          vendorHash = "sha256-28qphFI71dIx8G+qUqLuOd5FD9ag6QIDSvnWm+bxYLA=";
+          vendorHash = "sha256-FBj3ykIVYzmj+SSabNTdTSxHqgzINNm63ZseA6wxnSU=";
 
           env.CGO_ENABLED = "0";
           # Package/check builders resolve the published module closure too;
