@@ -34,6 +34,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -257,8 +258,7 @@ func registerMLAgent(ctx context.Context, w io.Writer, in TaskAgentRegisterInput
 		)
 	}
 	model := provenance.ModelID(modelText)
-	registry, err := catalog.resolve(ctx, providerText, modelText)
-	if err != nil {
+	if err := catalog.admit(ctx, providerText, modelText); err != nil {
 		return agentRegisterValidation(
 			fmt.Sprintf("The model %q isn't known for provider %q.", modelText, providerText),
 			err.Error(),
@@ -271,21 +271,34 @@ func registerMLAgent(ctx context.Context, w io.Writer, in TaskAgentRegisterInput
 	if err != nil {
 		return code, err
 	}
-	tr, err := tasks.OpenTaskTrackerContextWithOptions(ctx, in.DBPath, tasks.WithModelRegistry(registry))
+	tr, err := tasks.OpenTaskTrackerContext(ctx, in.DBPath)
 	if err != nil {
 		return pasterrors.ExitCode(err), err
 	}
 	defer tr.Close()
 
-	if code, err := rejectDuplicateAgentContext(ctx, in.DBPath, ns, in); err != nil {
-		return code, err
+	registrar, ok := tr.(provenance.AdmittedMLAgentRegistrarContext)
+	if !ok {
+		se := &pasterrors.StructuredError{
+			Category: pasterrors.CategoryConfig,
+			What:     "Couldn't register an admitted machine-learning agent with the caller's context.",
+			Why:      "The configured task store does not implement AdmittedMLAgentRegistrarContext.",
+			Where:    "Registering an author identity (internal/handlers/task_agents_register.go in registerMLAgent).",
+			Impact:   "No author identity was created.",
+			Fix:      "Use a Pasture and Provenance release providing AdmittedMLAgentRegistrarContext.",
+		}
+		return pasterrors.ExitCode(se), se
 	}
 
 	if err := ctx.Err(); err != nil {
 		return agentRegisterStoreError("machine-learning", err)
 	}
-	agent, err := tr.RegisterMLAgent(ns, role, provider, model)
+	agent, err := registrar.RegisterAdmittedMLAgentContext(ctx, ns, role, provider, model)
 	if err != nil {
+		var dupErr *provenance.DuplicateMLAgentError
+		if errors.As(err, &dupErr) {
+			return agentRegisterDuplicate(dupErr.ExistingID.String(), AgentRegisterML)
+		}
 		return agentRegisterStoreError("machine-learning", err)
 	}
 	return printRegisteredAgent(w, formatters.AgentEntry{

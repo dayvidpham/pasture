@@ -166,7 +166,7 @@ func validSnapshot(s modelSnapshot) error {
 	return nil
 }
 
-func (c modelCatalog) registry() (provenance.ModelRegistry, error) {
+func (c modelCatalog) catalogRegistry() provenance.ModelRegistry {
 	var cached []bestiary.ModelInfo
 	data, err := readModelFile(c.cachePath)
 	if err == nil {
@@ -182,37 +182,7 @@ func (c modelCatalog) registry() (provenance.ModelRegistry, error) {
 	if err != nil && !os.IsNotExist(err) && c.diagnostics != nil {
 		fmt.Fprintln(c.diagnostics, modelFileError("cache/read (ignored; static and allowed identities remain usable)", c.cachePath, err))
 	}
-	registry := provenance.RegistryFromBestiary(bestiary.MergeModels(bestiary.Models(), cached))
-	entries := registry.Models()
-	files, err := os.ReadDir(c.allowDir)
-	if err != nil && !os.IsNotExist(err) {
-		return nil, modelFileError("allowance/read", c.allowDir, err)
-	}
-	for _, file := range files {
-		// fsatomic crash-orphan temps are not committed allowance records.
-		if strings.HasPrefix(file.Name(), ".pasture-tmp-") {
-			continue
-		}
-		path := filepath.Join(c.allowDir, file.Name())
-		data, err := readModelFile(path)
-		var a modelAllowance
-		if err == nil {
-			err = decodeModelJSON(data, &a)
-		}
-		if err == nil {
-			err = validateModelPair(a.Provider, a.Model)
-		}
-		if err == nil && (a.Version != 1 || file.Name() != allowanceName(a.Provider, a.Model)) {
-			err = fmt.Errorf("unsupported version or pair hash filename mismatch")
-		}
-		if err != nil {
-			return nil, modelFileError("allowance/read", path, err)
-		}
-		if _, ok := registry.Lookup(provenance.Provider(a.Provider), a.Model); !ok {
-			entries = append(entries, provenance.ModelEntry{Provider: provenance.Provider(a.Provider), Name: provenance.ModelID(a.Model)})
-		}
-	}
-	return provenance.NewRegistry(entries), nil
+	return provenance.RegistryFromBestiary(bestiary.MergeModels(bestiary.Models(), cached))
 }
 
 func (c modelCatalog) refresh(ctx context.Context) (int, error) {
@@ -252,31 +222,61 @@ func (c modelCatalog) refresh(ctx context.Context) (int, error) {
 	return len(models), nil
 }
 
-func (c modelCatalog) resolve(ctx context.Context, provider, model string) (provenance.ModelRegistry, error) {
+func (c modelCatalog) targetAllowed(provider, model string) (bool, error) {
+	path := filepath.Join(c.allowDir, allowanceName(provider, model))
+	data, err := readModelFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, modelFileError("allowance/read", path, err)
+	}
+	var a modelAllowance
+	if err := decodeModelJSON(data, &a); err != nil {
+		return false, modelFileError("allowance/read", path, err)
+	}
+	if err := validateModelPair(a.Provider, a.Model); err != nil {
+		return false, modelFileError("allowance/read", path, err)
+	}
+	if a.Version != 1 || a.Provider != provider || a.Model != model {
+		return false, modelFileError("allowance/read", path, fmt.Errorf("unsupported version or pair hash filename mismatch"))
+	}
+	return true, nil
+}
+
+func (c modelCatalog) admit(ctx context.Context, provider, model string) error {
 	if err := validateModelPair(provider, model); err != nil {
-		return nil, err
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return err
 	}
-	r, err := c.registry()
-	if err != nil {
-		return nil, err
-	}
+	r := c.catalogRegistry()
 	if _, ok := r.Lookup(provenance.Provider(provider), model); ok {
-		return r, nil
+		return nil
+	}
+	allowed, err := c.targetAllowed(provider, model)
+	if err != nil {
+		return err
+	}
+	if allowed {
+		return nil
 	}
 	if _, err := c.refresh(ctx); err != nil {
-		return nil, fmt.Errorf("exact pair %q / %q not admitted; %w", provider, model, err)
+		return fmt.Errorf("exact pair %q / %q not admitted; %w", provider, model, err)
 	}
-	r, err = c.registry()
+	r = c.catalogRegistry()
+	if _, ok := r.Lookup(provenance.Provider(provider), model); ok {
+		return nil
+	}
+	allowed, err = c.targetAllowed(provider, model)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if _, ok := r.Lookup(provenance.Provider(provider), model); !ok {
-		return nil, fmt.Errorf("effective model registry lookup: exact pair %q / %q remains unknown after refresh; no author created; catalogs do not guarantee coverage; known models for this provider: %s; verify spelling or run pasture models allow --provider %q --model %q", provider, model, listProviderModels(r, provenance.Provider(provider)), provider, model)
+	if allowed {
+		return nil
 	}
-	return r, nil
+	return fmt.Errorf("effective model registry lookup: exact pair %q / %q remains unknown after refresh; no author created; catalogs do not guarantee coverage; known models for this provider: %s; verify spelling or run pasture models allow --provider %q --model %q", provider, model, listProviderModels(r, provenance.Provider(provider)), provider, model)
 }
 
 // ModelsAllow saves an offline, exact-identity allowance without opening the task store.
