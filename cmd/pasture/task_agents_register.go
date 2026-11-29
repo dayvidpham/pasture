@@ -111,7 +111,7 @@ func newTaskAgentsRegisterMLCmd() *cobra.Command {
 			return finishTaskCommand(code, err)
 		},
 	}
-	cmd.Flags().String("role", "", "Role the model plays: human, architect, supervisor, worker, reviewer")
+	cmd.Flags().String("role", "", "Role the model plays: architect, supervisor, worker, reviewer")
 	cmd.Flags().String("provider", "", "Model provider (e.g. anthropic, openai, google)")
 	cmd.Flags().String("model", "", "Model identifier (e.g. claude-opus-4-6)")
 	return cmd

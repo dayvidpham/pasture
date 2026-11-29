@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/dayvidpham/bestiary v0.2.11
-	github.com/dayvidpham/provenance v0.10.9
+	github.com/dayvidpham/provenance v0.10.9-0.20261121133116-22c18c0d63be
 	github.com/dbos-inc/dbos-transact-golang v1.8.0
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.3

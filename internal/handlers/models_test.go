@@ -9,12 +9,15 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/dayvidpham/bestiary"
+	"github.com/dayvidpham/pasture/internal/dbconn"
+	pasterrors "github.com/dayvidpham/pasture/internal/errors"
 	"github.com/dayvidpham/pasture/internal/tasks"
 	"github.com/dayvidpham/pasture/internal/types"
 	"github.com/dayvidpham/provenance"
@@ -87,14 +90,10 @@ func TestModelsAllowConcurrentAndSurvivesCacheEviction(t *testing.T) {
 			require.NoError(t, os.Remove(c.cachePath))
 		}
 		for _, model := range []string{"gpt-6.1-sol-ultrafast", "openai/gpt-5"} {
-			r, err := c.resolve(context.Background(), "custom-provider", model)
-			require.NoError(t, err)
-			_, ok := r.Lookup("custom-provider", model)
-			require.True(t, ok)
+			require.NoError(t, c.admit(context.Background(), "custom-provider", model))
 		}
 		m := bestiary.Models()[0]
-		_, err := c.resolve(context.Background(), string(m.Provider), string(m.ID))
-		require.NoError(t, err)
+		require.NoError(t, c.admit(context.Background(), string(m.Provider), string(m.ID)))
 	}
 	require.Contains(t, c.diagnostics.(*bytes.Buffer).String(), c.cachePath)
 }
@@ -113,7 +112,7 @@ func TestModelsAllowanceCorruptionAndUnsafeDestination(t *testing.T) {
 			case "version":
 				require.NoError(t, os.WriteFile(path, []byte(`{"version":2,"provider":"test","model":"exact"}`), 0o600))
 			case "filename":
-				require.NoError(t, os.Rename(path, filepath.Join(c.allowDir, "wrong.json")))
+				require.NoError(t, os.WriteFile(path, []byte(`{"version":1,"provider":"test","model":"wrong"}`), 0o600))
 			case "symlink":
 				require.NoError(t, os.Remove(path))
 				require.NoError(t, os.Symlink(c.cachePath, path))
@@ -121,7 +120,7 @@ func TestModelsAllowanceCorruptionAndUnsafeDestination(t *testing.T) {
 				require.NoError(t, os.Remove(path))
 				require.NoError(t, os.Mkdir(path, 0o700))
 			}
-			_, err = c.registry()
+			err = c.admit(context.Background(), "test", "exact")
 			require.Error(t, err)
 			require.Contains(t, err.Error(), c.allowDir)
 			require.Contains(t, err.Error(), "move malformed data aside")
@@ -250,8 +249,7 @@ func TestModelsMetadataPrecedenceAndTimestampValidation(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.refresh(context.Background())
 	require.NoError(t, err)
-	r, err := c.registry()
-	require.NoError(t, err)
+	r := c.catalogRegistry()
 	got, ok := r.Lookup(provenance.Provider(m.Provider), string(m.ID))
 	require.True(t, ok)
 	require.Equal(t, "Fresh rich metadata", got.DisplayName)
@@ -262,8 +260,7 @@ func TestModelsMetadataPrecedenceAndTimestampValidation(t *testing.T) {
 	c.now = func() time.Time { return stamp }
 	_, err = c.refresh(context.Background())
 	require.NoError(t, err)
-	r, err = c.registry()
-	require.NoError(t, err)
+	r = c.catalogRegistry()
 	got, ok = r.Lookup(provenance.Provider(m.Provider), string(m.ID))
 	require.True(t, ok)
 	require.Equal(t, static.DisplayName, got.DisplayName)
@@ -278,18 +275,20 @@ func TestModelsRefreshBudgetAndCancellationBeforePublication(t *testing.T) {
 	c := testModelCatalog(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	before := time.Now()
 	c.fetch = func(fetchCtx context.Context) ([]bestiary.ModelInfo, error) {
+		after := time.Now()
 		deadline, ok := fetchCtx.Deadline()
 		require.True(t, ok)
-		require.LessOrEqual(t, time.Until(deadline), 5*time.Second)
-		require.Greater(t, time.Until(deadline), 4*time.Second)
+		require.False(t, deadline.Before(before.Add(5*time.Second)))
+		require.False(t, deadline.After(after.Add(5*time.Second)))
 		cancel()
 		return []bestiary.ModelInfo{{Provider: "fixture", ID: "exact"}}, nil
 	}
 	_, err := c.refresh(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoFileExists(t, c.cachePath)
-	_, err = findDuplicateAgentIDContext(ctx, filepath.Join(t.TempDir(), "never.db"), "fixture", TaskAgentRegisterInput{Kind: AgentRegisterML})
+	_, err = findDuplicateAgentIDContext(ctx, filepath.Join(t.TempDir(), "never.db"), "fixture", TaskAgentRegisterInput{Kind: AgentRegisterHuman})
 	require.ErrorIs(t, err, context.Canceled)
 }
 
@@ -317,4 +316,99 @@ func TestModelsAllowedTargetRegistrationOnExistingStore(t *testing.T) {
 		require.Equal(t, human, preserved)
 		require.NoError(t, tr.Close())
 	}
+}
+
+func TestModelsRequestedOnlyPersistenceDespiteUnrelatedAllowanceAndDuplicate(t *testing.T) {
+	t.Parallel()
+	c := testModelCatalog(t)
+	_, err := c.allow(context.Background(), "unrelated-provider", "unrelated-model")
+	require.NoError(t, err)
+	_, err = c.allow(context.Background(), "new-provider", "openai/gpt-5")
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(c.allowDir, "unrelated-malformed.json"), []byte("{not-json"), 0o600))
+
+	path := filepath.Join(t.TempDir(), "tasks.db")
+	in := TaskAgentRegisterInput{
+		Kind:      AgentRegisterML,
+		DBPath:    path,
+		Namespace: "fixture",
+		Role:      "architect",
+		Provider:  "new-provider",
+		Model:     "openai/gpt-5",
+	}
+	var out bytes.Buffer
+	code, err := registerMLAgent(context.Background(), &out, in, types.OutputJSON, c)
+	require.NoError(t, err)
+	require.Zero(t, code)
+	var created struct {
+		AgentID string `json:"agentId"`
+	}
+	require.NoError(t, json.Unmarshal(out.Bytes(), &created))
+	require.True(t, strings.HasPrefix(created.AgentID, "fixture/"))
+
+	db, err := dbconn.OpenReadOnlyDB(path)
+	require.NoError(t, err)
+	defer db.Close()
+
+	var targetCount int
+	require.NoError(t, db.QueryRow(
+		`SELECT COUNT(*) FROM ml_models m JOIN providers p ON p.id = m.provider_id WHERE p.name = ? AND m.name = ?`,
+		"new-provider", "openai/gpt-5",
+	).Scan(&targetCount))
+	require.Equal(t, 1, targetCount)
+
+	var unrelatedModelCount int
+	require.NoError(t, db.QueryRow(
+		`SELECT COUNT(*) FROM ml_models m JOIN providers p ON p.id = m.provider_id WHERE p.name = ? AND m.name = ?`,
+		"unrelated-provider", "unrelated-model",
+	).Scan(&unrelatedModelCount))
+	require.Zero(t, unrelatedModelCount, "unrelated allowed model must not be persisted")
+
+	var unrelatedProviderCount int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM providers WHERE name = ?`, "unrelated-provider").Scan(&unrelatedProviderCount))
+	require.Zero(t, unrelatedProviderCount, "unrelated allowed provider must not be persisted")
+
+	// Exact duplicate (namespace + role + provider + model) maps to existing actionable error.
+	out.Reset()
+	code, err = registerMLAgent(context.Background(), &out, in, types.OutputJSON, c)
+	require.Equal(t, 1, code)
+	var se *pasterrors.StructuredError
+	require.ErrorAs(t, err, &se)
+	require.Equal(t, pasterrors.CategoryValidation, se.Category)
+	require.Contains(t, se.What, created.AgentID)
+	require.Contains(t, se.Fix, "--author "+created.AgentID)
+	require.Empty(t, out.String())
+
+	// Distinct role or namespace succeeds for the same admitted pair.
+	diffRole := in
+	diffRole.Role = "worker"
+	out.Reset()
+	code, err = registerMLAgent(context.Background(), &out, diffRole, types.OutputJSON, c)
+	require.NoError(t, err)
+	require.Zero(t, code)
+
+	diffNS := in
+	diffNS.Namespace = "other"
+	out.Reset()
+	code, err = registerMLAgent(context.Background(), &out, diffNS, types.OutputJSON, c)
+	require.NoError(t, err)
+	require.Zero(t, code)
+
+	// Malformed target allowance still fails before opening the store.
+	targetPath := filepath.Join(c.allowDir, allowanceName("bad-target", "bad-model"))
+	require.NoError(t, os.WriteFile(targetPath, []byte("{bad"), 0o600))
+	absent := filepath.Join(t.TempDir(), "never.db")
+	out.Reset()
+	code, err = registerMLAgent(context.Background(), &out, TaskAgentRegisterInput{
+		Kind:      AgentRegisterML,
+		DBPath:    absent,
+		Namespace: "fixture",
+		Role:      "worker",
+		Provider:  "bad-target",
+		Model:     "bad-model",
+	}, types.OutputJSON, c)
+	require.Equal(t, 1, code)
+	require.ErrorAs(t, err, &se)
+	require.Equal(t, pasterrors.CategoryValidation, se.Category)
+	require.NoFileExists(t, absent)
 }

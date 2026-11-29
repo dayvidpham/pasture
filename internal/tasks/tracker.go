@@ -398,6 +398,25 @@ func (t *trackerImpl) RegisterMLAgent(namespace string, role provenance.Role, pr
 	defer t.lockWrite()()
 	return t.prov.RegisterMLAgent(namespace, role, provider, modelName)
 }
+func (t *trackerImpl) RegisterAdmittedMLAgentContext(ctx context.Context, namespace string, role provenance.Role, provider provenance.Provider, model provenance.ModelID) (provenance.MLAgent, error) {
+	unlock, err := t.lockWriteContext(ctx)
+	if err != nil {
+		return provenance.MLAgent{}, err
+	}
+	defer unlock()
+	registrar, ok := t.prov.(provenance.AdmittedMLAgentRegistrarContext)
+	if !ok {
+		return provenance.MLAgent{}, &pasterrors.StructuredError{
+			Category: pasterrors.CategoryConfig,
+			What:     "Couldn't register an admitted ML agent with the caller's context.",
+			Why:      "The configured task backend lacks admitted ML agent registration.",
+			Where:    "Registering an ML agent (internal/tasks/tracker.go in RegisterAdmittedMLAgentContext).",
+			Impact:   "No registration was delegated; target-only ML model admission cannot be performed by this backend.",
+			Fix:      "Use a Provenance release and backend providing AdmittedMLAgentRegistrarContext; built-in backends support this capability.",
+		}
+	}
+	return registrar.RegisterAdmittedMLAgentContext(ctx, namespace, role, provider, model)
+}
 func (t *trackerImpl) RegisterSoftwareAgent(namespace, name, version, source string) (provenance.SoftwareAgent, error) {
 	return t.RegisterSoftwareAgentContext(context.Background(), namespace, name, version, source)
 }
@@ -1075,3 +1094,4 @@ func (t *trackerImpl) Close() error {
 // add the corresponding forwarder above (or the codebase intentionally drops
 // the upstream API).
 var _ protocol.TaskTracker = (*trackerImpl)(nil)
+var _ provenance.AdmittedMLAgentRegistrarContext = (*trackerImpl)(nil)
