@@ -50,6 +50,12 @@ func TestCLI_ModelsRootOfflineAllowanceAndRegistration(t *testing.T) {
 	require.Equal(t, 1, out.exitCode)
 	require.Contains(t, out.stderr, "cannot store execution variants")
 	require.NoFileExists(t, badDB)
+
+	out = runCLIWithHome(t, home, "--db", badDB, "task", "agents", "register", "ml",
+		"--namespace", "fixture", "--role", "human", "--provider", "new-provider", "--model", "openai/gpt-5")
+	require.Equal(t, 1, out.exitCode)
+	require.Contains(t, out.stderr, `"human" isn't a recognised role for a machine-learning agent`)
+	require.NoFileExists(t, badDB)
 }
 
 func TestCLI_ModelsRequestedOnlyPersistenceDespiteUnrelatedAllowance(t *testing.T) {

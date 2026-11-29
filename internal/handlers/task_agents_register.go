@@ -215,7 +215,7 @@ func registerMLAgent(ctx context.Context, w io.Writer, in TaskAgentRegisterInput
 		)
 	}
 	var role provenance.Role
-	if err := role.UnmarshalText([]byte(roleText)); err != nil {
+	if err := role.UnmarshalText([]byte(roleText)); err != nil || role == provenance.RoleHuman {
 		return agentRegisterValidation(
 			fmt.Sprintf("%q isn't a recognised role for a machine-learning agent.", roleText),
 			"The role must name one of the protocol roles.",
@@ -377,14 +377,6 @@ func findDuplicateAgentIDContext(ctx context.Context, dbPath, namespace string, 
 		query = `SELECT a.id FROM agents a JOIN agents_software s ON s.agent_id = a.id
 		         WHERE s.name = ? AND s.version = ? AND s.source = ?`
 		args = []any{strings.TrimSpace(in.Name), strings.TrimSpace(in.Version), strings.TrimSpace(in.Source)}
-	case AgentRegisterML:
-		query = `SELECT a.id FROM agents a
-		         JOIN agents_ml ml ON ml.agent_id = a.id
-		         JOIN roles r ON r.id = ml.role_id
-		         JOIN ml_models m ON m.id = ml.model_id
-		         JOIN providers p ON p.id = m.provider_id
-		         WHERE r.name = ? AND p.name = ? AND m.name = ?`
-		args = []any{strings.TrimSpace(in.Role), in.Provider, in.Model}
 	default:
 		return "", nil
 	}
@@ -495,8 +487,8 @@ func agentRegisterStoreError(kind string, err error) (int, error) {
 
 // listRoleWireValues renders the valid Role wire values for help and errors.
 func listRoleWireValues() string {
-	values := make([]string, 0, 5)
-	for r := provenance.RoleHuman; r <= provenance.RoleReviewer; r++ {
+	values := make([]string, 0, 4)
+	for r := provenance.RoleArchitect; r <= provenance.RoleReviewer; r++ {
 		values = append(values, r.String())
 	}
 	return strings.Join(values, ", ")

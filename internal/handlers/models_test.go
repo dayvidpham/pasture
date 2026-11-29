@@ -275,18 +275,20 @@ func TestModelsRefreshBudgetAndCancellationBeforePublication(t *testing.T) {
 	c := testModelCatalog(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	before := time.Now()
 	c.fetch = func(fetchCtx context.Context) ([]bestiary.ModelInfo, error) {
+		after := time.Now()
 		deadline, ok := fetchCtx.Deadline()
 		require.True(t, ok)
-		require.LessOrEqual(t, time.Until(deadline), 5*time.Second)
-		require.Greater(t, time.Until(deadline), 4*time.Second)
+		require.False(t, deadline.Before(before.Add(5*time.Second)))
+		require.False(t, deadline.After(after.Add(5*time.Second)))
 		cancel()
 		return []bestiary.ModelInfo{{Provider: "fixture", ID: "exact"}}, nil
 	}
 	_, err := c.refresh(ctx)
 	require.ErrorIs(t, err, context.Canceled)
 	require.NoFileExists(t, c.cachePath)
-	_, err = findDuplicateAgentIDContext(ctx, filepath.Join(t.TempDir(), "never.db"), "fixture", TaskAgentRegisterInput{Kind: AgentRegisterML})
+	_, err = findDuplicateAgentIDContext(ctx, filepath.Join(t.TempDir(), "never.db"), "fixture", TaskAgentRegisterInput{Kind: AgentRegisterHuman})
 	require.ErrorIs(t, err, context.Canceled)
 }
 
