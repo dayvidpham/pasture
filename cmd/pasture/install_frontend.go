@@ -29,12 +29,12 @@ import (
 // and the real installer graph. It keeps paths and external seams injectable
 // without introducing a general-purpose dependency container.
 type installComposition struct {
-	Home, StatePath       string
-	Registry              service.Registry
-	ClaudeRunner          claudecode.Runner
-	ClaudeManifests       claudecode.ManifestReader
-	NewClaudeController   func(claudecode.Runner, claudecode.ManifestReader) (*claudecode.Controller, error)
-	NewOpenCodeController func(string) (opencode.Controller, error)
+	Home, StatePath        string
+	Registry               service.Registry
+	ClaudeRunner           claudecode.Runner
+	ClaudeManifests        claudecode.ManifestReader
+	NewClaudeController    func(claudecode.Runner, claudecode.ManifestReader) (*claudecode.Controller, error)
+	NewOpenCodeController  func(string) (opencode.Controller, error)
 	ClaudeDescriptor       func() (targetclaude.TargetDescriptor, error)
 	CodexDescriptor        func() (targetcodex.TargetDescriptor, error)
 	NewCodexContract       func(targetcodex.TargetDescriptor, string) (activation.ActivationContract, error)
@@ -63,7 +63,7 @@ func productionInstallService() (*service.Service, error) {
 		NewClaudeController: claudecode.NewController, NewOpenCodeController: opencode.New,
 		ClaudeDescriptor: targetclaude.Descriptor, CodexDescriptor: targetcodex.Descriptor,
 		NewCodexContract: codex.NewActivationContract, NewCodexPolicies: codex.NewDirectFilePolicies,
-		AntigravityDescriptor: targetantigravity.Descriptor,
+		AntigravityDescriptor:  targetantigravity.Descriptor,
 		NewAntigravityContract: antigravity.NewActivationContract, NewAntigravityPolicy: antigravity.NewDirectFilePolicy,
 	})
 }

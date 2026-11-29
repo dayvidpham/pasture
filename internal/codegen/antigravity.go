@@ -283,7 +283,7 @@ func ValidateAntigravityCLITarget(descriptor AntigravityCLITargetDescriptor) err
 	}
 	if regularSkills == 0 {
 		return fmt.Errorf(
-			"codegen.ValidateAntigravityCLITarget: skills bundle contains no regular files — "+
+			"codegen.ValidateAntigravityCLITarget: skills bundle contains no regular files — " +
 				"fix: emit Antigravity CLI skills before building the descriptor",
 		)
 	}
