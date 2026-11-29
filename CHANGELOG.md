@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.0.40] - 2026-11-29
+
+### Added
+- Add the `antigravity-cli` skill target and installer path (#293).
+
+### Fixed
+- Register only the requested ML model and agent, without bulk catalog
+  activation. Reject unsupported ML roles before opening the store (#294).
+- Remove the unused tracker model registry override (#295).
+
 ## [0.0.39] - 2026-11-21
 
 ### Other
