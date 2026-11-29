@@ -95,7 +95,6 @@ func OpenLifecycleTaskTrackerContext(ctx context.Context, dbPath string) (protoc
 
 type openTaskTrackerOptions struct {
 	lifecycleReadOnlyInitialization bool
-	modelRegistry                   provenance.ModelRegistry
 	skipMigrations                  bool
 	maxOpenConns                    int
 	afterGenesisCommit              func(provenance.JournalID) error
@@ -104,11 +103,6 @@ type openTaskTrackerOptions struct {
 	diagnostics                     io.Writer
 	beforeActivation                func(context.Context, *sql.DB) error
 	activationObserver              func(string)
-}
-
-// WithModelRegistry admits the same exact identities used by the caller's validation.
-func WithModelRegistry(registry provenance.ModelRegistry) OpenTaskTrackerOption {
-	return func(o *openTaskTrackerOptions) { o.modelRegistry = registry }
 }
 
 func WithTimeoutProfile(profile timeouts.Profile) OpenTaskTrackerOption {
