@@ -2113,3 +2113,137 @@ func assertFrozenApplyError(t *testing.T, err error, want string) *apply.ApplyEr
 	}
 	return applyErr
 }
+
+func TestServiceDirectFileReapplyPrunesRemovedSkillAndUpdatesInventory(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	home := t.TempDir()
+	skillsRoot := filepath.Join(home, ".config", "opencode", "skills")
+	statePath := filepath.Join(home, ".local", "state", "pasture", "installations.yaml")
+
+	skillsCell, err := cell.New(artifact.HarnessOpenCode, cell.SkillsAxis())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeBundle := func(files map[string]string) artifact.Bundle {
+		fsMap := fstest.MapFS{}
+		entries := make([]artifact.Entry, 0, len(files))
+		for rel, content := range files {
+			fsMap[rel] = &fstest.MapFile{Data: []byte(content), Mode: 0o644}
+			p, pErr := artifact.NewPath(rel)
+			if pErr != nil {
+				t.Fatal(pErr)
+			}
+			m, mErr := artifact.NewMode(0o644)
+			if mErr != nil {
+				t.Fatal(mErr)
+			}
+			e, eErr := artifact.NewFileEntry(p, m, artifact.DigestBytes([]byte(content)))
+			if eErr != nil {
+				t.Fatal(eErr)
+			}
+			entries = append(entries, e)
+		}
+		manifest, mErr := artifact.NewManifest(entries...)
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		b, bErr := artifact.NewBundle(fsMap, manifest)
+		if bErr != nil {
+			t.Fatal(bErr)
+		}
+		return b
+	}
+
+	makeContracts := func(skillsBundle artifact.Bundle) map[ir.HarnessID]activation.ActivationContract {
+		return contractsWith(t, home, func(c cell.Cell) activation.ActivationStrategy {
+			if c == skillsCell {
+				df, dfErr := activation.NewDirectFile(skillsBundle, skillsRoot)
+				if dfErr != nil {
+					t.Fatal(dfErr)
+				}
+				return df
+			}
+			rel := filepath.ToSlash(filepath.Join(string(c.Harness()), c.Extension().String(), "component.txt"))
+			df, dfErr := activation.NewDirectFile(bundle(t, rel, c.String()+"\n"), home)
+			if dfErr != nil {
+				t.Fatal(dfErr)
+			}
+			return df
+		})
+	}
+
+	v1 := makeBundle(map[string]string{
+		"keep/SKILL.md":  "# Keep\n",
+		"swarm/SKILL.md": "# Swarm\n",
+	})
+	svcV1 := newServiceConfig(t, home, statePath, service.Config{Contracts: makeContracts(v1)})
+	req := service.CellRequest{
+		Cell:    skillsCell,
+		Enabled: true,
+		Scope:   apply.GlobalScope(),
+		Source:  apply.InstallerSource(),
+	}
+	installed, err := svcV1.ApplyCell(ctx, req)
+	if err != nil || !installed.OK() || installed.Rows()[0].Status() != apply.Completed() {
+		t.Fatalf("initial install=%+v err=%v", installed.Rows(), err)
+	}
+
+	// Seed an unowned user file alongside the managed skills.
+	userDir := filepath.Join(skillsRoot, "user-custom")
+	if mkErr := os.MkdirAll(userDir, 0o755); mkErr != nil {
+		t.Fatal(mkErr)
+	}
+	userFile := filepath.Join(userDir, "SKILL.md")
+	if writeErr := os.WriteFile(userFile, []byte("# User Custom\n"), 0o644); writeErr != nil {
+		t.Fatal(writeErr)
+	}
+
+	v2 := makeBundle(map[string]string{
+		"keep/SKILL.md": "# Keep\n",
+	})
+	svcV2 := newServiceConfig(t, home, statePath, service.Config{Contracts: makeContracts(v2)})
+	reapplied, err := svcV2.ApplyCell(ctx, req)
+	if err != nil || !reapplied.OK() || reapplied.Rows()[0].Status() != apply.Completed() {
+		t.Fatalf("reapply=%+v err=%v", reapplied.Rows(), err)
+	}
+
+	// Removed skill file and its Pasture-created directory must be deleted.
+	if _, statErr := os.Stat(filepath.Join(skillsRoot, "swarm", "SKILL.md")); !os.IsNotExist(statErr) {
+		t.Fatalf("removed skill file still present or unexpected err: %v", statErr)
+	}
+	if _, statErr := os.Stat(filepath.Join(skillsRoot, "swarm")); !os.IsNotExist(statErr) {
+		t.Fatalf("removed skill dir still present or unexpected err: %v", statErr)
+	}
+
+	// Retained skill and unowned user file must both be preserved.
+	if got, readErr := os.ReadFile(filepath.Join(skillsRoot, "keep", "SKILL.md")); readErr != nil || string(got) != "# Keep\n" {
+		t.Fatalf("kept skill=%q err=%v", got, readErr)
+	}
+	if got, readErr := os.ReadFile(userFile); readErr != nil || string(got) != "# User Custom\n" {
+		t.Fatalf("unowned user file=%q err=%v", got, readErr)
+	}
+
+	// Inventory in installations.yaml must be updated to reflect only keep/SKILL.md.
+	store, loadErr := registry.Load(statePath)
+	if loadErr != nil {
+		t.Fatalf("load installations.yaml: %v", loadErr)
+	}
+	key, keyErr := apply.GlobalScope().Key(skillsCell)
+	if keyErr != nil {
+		t.Fatal(keyErr)
+	}
+	rec, ok := store.Lookup(key)
+	if !ok || !rec.Managed() {
+		t.Fatalf("expected managed record for %s, got ok=%t rec=%+v", skillsCell, ok, rec)
+	}
+	if len(rec.Leaves()) != 1 || rec.Leaves()[0].Path().String() != "keep/SKILL.md" {
+		t.Fatalf("updated inventory leaves=%v, want [keep/SKILL.md]", rec.Leaves())
+	}
+	for _, dir := range rec.CreatedDirs() {
+		if dir.String() == "swarm" {
+			t.Fatalf("updated inventory createdDirs still lists retired dir %q: %v", dir, rec.CreatedDirs())
+		}
+	}
+}
