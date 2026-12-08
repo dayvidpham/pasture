@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.0.41] - 2026-12-08
+
+### Removed
+- Remove the deprecated `swarm` skill from every generated skill tree. Re-applying an installed skills cell removes the previously installed copy (#297).
+
 ## [0.0.40] - 2026-11-29
 
 ### Added
