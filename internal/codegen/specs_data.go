@@ -1140,13 +1140,6 @@ var CommandSpecs = map[string]CommandSpec{
 		File:          "skills/research/SKILL.md",
 		CreatesLabels: []string{"L-p1s1_2"},
 	},
-	"cmd-swarm": {
-		Id:          "cmd-swarm",
-		Name:        "pasture:swarm",
-		Description: "Deprecated orchestration entry; use the supervisor and worker role workflow",
-		Title:       "Swarm — Unified Agent Orchestration",
-		File:        "skills/swarm/SKILL.md",
-	},
 }
 
 // ─── HandoffSpecs ─────────────────────────────────────────────────────────────
