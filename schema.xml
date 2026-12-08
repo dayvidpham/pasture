@@ -538,9 +538,6 @@
       </phases>
       <file>skills/afk-implement/SKILL.md</file>
     </command>
-    <command id="cmd-swarm" name="pasture:swarm" description="Deprecated orchestration entry; use the supervisor and worker role workflow">
-      <file>skills/swarm/SKILL.md</file>
-    </command>
     <command id="cmd-user-request" name="pasture:user:request" role-ref="architect" description="Capture user feature request verbatim (Phase 1)">
       <phases>
         <phase-ref ref="p1"></phase-ref>
