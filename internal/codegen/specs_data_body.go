@@ -31,7 +31,6 @@ var SkillBodySpecs = map[string]SkillBody{
 	"supervisor-plan-tasks":     supervisorPlanTasksBody,
 	"supervisor-spawn-worker":   supervisorSpawnWorkerBody,
 	"supervisor-track-progress": supervisorTrackProgressBody,
-	"swarm":                     swarmBody,
 	"user-elicit":               userElicitBody,
 	"user-request":              userRequestBody,
 	"user-uat":                  userUatBody,

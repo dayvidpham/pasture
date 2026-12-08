@@ -403,7 +403,6 @@ var commandSkillDirs = map[string]string{
 	"cmd-status":        "status",
 	"cmd-sup-commit":    "supervisor-commit",
 	"cmd-sup-track":     "supervisor-track-progress",
-	"cmd-swarm":         "swarm",
 	"cmd-user-elicit":   "user-elicit",
 	"cmd-user-request":  "user-request",
 	"cmd-user-uat":      "user-uat",
